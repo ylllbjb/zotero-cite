@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Zotero 文献自动插入</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        :root {
+            --bg: #0f172a;
+            --bg-card: #1e293b;
+            --bg-input: #0f172a;
+            --border: #334155;
+            --text: #e2e8f0;
+            --text-dim: #94a3b8;
+            --primary: #3b82f6;
+            --primary-hover: #2563eb;
+            --success: #34d399;
+            --warning: #fbbf24;
+            --danger: #f87171;
+            --purple: #a78bfa;
+        }
+        body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
+        a { color: var(--primary); text-decoration: none; }
+
+        /* Header */
+        .header { background: var(--bg-card); border-bottom: 1px solid var(--border); padding: 12px 24px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
+        .header h1 { font-size: 1.2rem; display: flex; align-items: center; gap: 8px; }
+        .header h1 span { font-size: 1.4rem; }
+        .header-right { display: flex; align-items: center; gap: 12px; }
+        .status-badge { background: #064e3b; color: var(--success); padding: 4px 12px; border-radius: 20px; font-size: 0.8rem; font-weight: 600; display: none; }
+        .status-badge.active { display: inline-block; }
+
+        /* Setup Modal */
+        .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.7); display: flex; align-items: center; justify-content: center; z-index: 100; }
+        .modal-overlay.hidden { display: none; }
+        .modal { background: var(--bg-card); border-radius: 16px; padding: 32px; width: 480px; max-width: 90vw; border: 1px solid var(--border); }
+        .modal h2 { font-size: 1.4rem; margin-bottom: 24px; display: flex; align-items: center; gap: 10px; }
+        .form-group { margin-bottom: 16px; }
+        .form-group label { display: block; color: var(--text-dim); font-size: 0.85rem; margin-bottom: 6px; font-weight: 600; }
+        .form-group input, .form-group select { width: 100%; padding: 10px 14px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font-size: 0.9rem; outline: none; transition: border-color 0.2s; }
+        .form-group input:focus, .form-group select:focus { border-color: var(--primary); }
+        .form-group .hint { color: var(--text-dim); font-size: 0.75rem; margin-top: 4px; }
+        .btn { padding: 10px 20px; border-radius: 8px; border: none; cursor: pointer; font-size: 0.9rem; font-weight: 600; transition: all 0.2s; display: inline-flex; align-items: center; gap: 6px; }
+        .btn-primary { background: var(--primary); color: white; }
+        .btn-primary:hover { background: var(--primary-hover); }
+        .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-success { background: var(--success); color: #064e3b; }
+        .btn-success:hover { background: #10b981; }
+        .btn-danger { background: var(--danger); color: white; }
+        .btn-danger:hover { background: #ef4444; }
+        .btn-outline { background: transparent; border: 1px solid var(--border); color: var(--text-dim); }
+        .btn-outline:hover { border-color: var(--text-dim); color: var(--text); }
+        .btn-sm { padding: 6px 12px; font-size: 0.8rem; }
+        .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
+
+        /* Main Layout */
+        .main { display: flex; flex: 1; overflow: hidden; }
+        .panel { display: flex; flex-direction: column; overflow: hidden; }
+        .panel-left { width: 420px; border-right: 1px solid var(--border); flex-shrink: 0; }
+        .panel-right { flex: 1; }
+        .panel-header { padding: 14px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
+        .panel-header h2 { font-size: 1rem; color: var(--text-dim); font-weight: 600; }
+        .panel-body { flex: 1; overflow-y: auto; padding: 16px; }
+
+        /* Search */
+        .search-box { padding: 12px 16px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+        .search-box input { width: 100%; padding: 8px 12px; background: var(--bg-input); border: 1px solid var(--border); border-radius: 8px; color: var(--text); font-size: 0.85rem; outline: none; }
+        .search-box input:focus { border-color: var(--primary); }
+        .search-box input::placeholder { color: var(--text-dim); }
+
+        /* Reference Card */
+        .ref-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 10px; transition: all 0.2s; cursor: default; }
+        .ref-card:hover { border-color: var(--primary); }
+        .ref-card.cited { border-color: var(--success); background: #064e3b22; }
+        .ref-card-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+        .ref-card-title { font-size: 0.9rem; font-weight: 600; color: var(--text); line-height: 1.4; flex: 1; }
+        .ref-card-authors { color: var(--text-dim); font-size: 0.8rem; margin-top: 4px; }
+        .ref-card-meta { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+        .ref-tag { background: var(--bg); color: var(--text-dim); padding: 2px 8px; border-radius: 4px; font-size: 0.7rem; }
+        .ref-card-actions { display: flex; gap: 6px; margin-top: 10px; }
+        .cite-badge { background: var(--success); color: #064e3b; padding: 2px 8px; border-radius: 4px; font-size: 0.7rem; font-weight: 600; white-space: nowrap; }
+
+        /* Document Preview */
+        .doc-info { background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+        .doc-info-row { display: flex; justify-content: space-between; font-size: 0.85rem; }
+        .doc-info-row .label { color: var(--text-dim); }
+        .para-item { padding: 10px 14px; border: 1px solid transparent; border-radius: 8px; margin-bottom: 6px; transition: all 0.2s; position: relative; }
+        .para-item:hover { background: var(--bg-card); }
+        .para-item.heading { font-weight: 600; color: var(--purple); padding-left: 8px; border-left: 3px solid var(--purple); }
+        .para-item.has-citation { border-left: 3px solid var(--success); padding-left: 14px; }
+        .para-item.highlight { background: #1e3a5f44; border-color: var(--primary); }
+        .para-text { font-size: 0.85rem; color: var(--text-dim); line-height: 1.6; }
+        .para-citations { display: flex; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
+        .para-cite-tag { background: var(--success); color: #064e3b; padding: 1px 6px; border-radius: 3px; font-size: 0.7rem; font-weight: 600; cursor: pointer; }
+        .para-cite-tag:hover { background: #10b981; }
+        .para-index { color: var(--text-dim); font-size: 0.7rem; margin-right: 6px; }
+
+        /* Analysis Panel */
+        .analysis-panel { background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; display: none; }
+        .analysis-panel.active { display: block; }
+        .analysis-panel h3 { font-size: 0.95rem; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
+        .analysis-panel h3 .ref-name { color: var(--primary); }
+        .match-item { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 8px; display: flex; align-items: center; gap: 12px; }
+        .match-item.best { border-color: var(--primary); }
+        .match-relevance { padding: 2px 8px; border-radius: 4px; font-size: 0.7rem; font-weight: 600; white-space: nowrap; }
+        .match-relevance.high { background: #064e3b; color: var(--success); }
+        .match-relevance.medium { background: #78350f; color: var(--warning); }
+        .match-relevance.low { background: #450a0a; color: var(--danger); }
+        .match-content { flex: 1; }
+        .match-text { font-size: 0.8rem; color: var(--text-dim); line-height: 1.5; }
+        .match-reason { font-size: 0.75rem; color: var(--purple); margin-top: 4px; }
+        .match-actions { display: flex; gap: 6px; }
+
+        /* Toast */
+        .toast { position: fixed; bottom: 24px; right: 24px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 20px; display: flex; align-items: center; gap: 10px; z-index: 200; transform: translateY(100px); opacity: 0; transition: all 0.3s ease; }
+        .toast.show { transform: translateY(0); opacity: 1; }
+        .toast.success { border-color: var(--success); }
+        .toast.error { border-color: var(--danger); }
+        .toast-icon { font-size: 1.2rem; }
+        .toast-msg { font-size: 0.85rem; }
+
+        /* Export Bar */
+        .export-bar { background: var(--bg-card); border-top: 1px solid var(--border); padding: 12px 24px; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
+        .export-bar .info { color: var(--text-dim); font-size: 0.85rem; }
+        .export-bar .info strong { color: var(--success); }
+
+        /* Loading Spinner */
+        .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid var(--border); border-top-color: var(--primary); border-radius: 50%; animation: spin 0.6s linear infinite; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        /* Scrollbar */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    </style>
+</head>
+<body>
+    <!-- Setup Modal -->
+    <div class="modal-overlay" id="setupModal">
+        <div class="modal">
+            <h2>⚡ 初始化设置</h2>
+            <div class="form-group">
+                <label>Word 文档路径</label>
+                <input type="text" id="docxPath" placeholder="例如: D:/论文/我的论文.docx">
+                <div class="hint">输入 .docx 文件的完整路径</div>
+            </div>
+            <div class="form-group">
+                <label>LLM 模型</label>
+                <select id="provider" onchange="updateProviderHint()">
+                    <option value="deepseek">DeepSeek（推荐，国内方便）</option>
+                    <option value="qwen">通义千问（阿里）</option>
+                    <option value="glm">智谱 GLM</option>
+                    <option value="mimo">MIMO（小米）</option>
+                    <option value="openai">OpenAI（需海外访问）</option>
+                    <option value="anthropic">Anthropic Claude</option>
+                    <option value="ollama">Ollama（本地运行）</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>API Key</label>
+                <input type="password" id="apiKey" placeholder="输入你的 API Key">
+                <div class="hint" id="apiHint">从 platform.deepseek.com 获取</div>
+            </div>
+            <div class="form-group">
+                <label>参考文献格式</label>
+                <select id="citeStyle">
+                    <option value="GB/T 7714">GB/T 7714（中文论文）</option>
+                    <option value="APA">APA（社会科学）</option>
+                    <option value="MLA">MLA（人文学科）</option>
+                    <option value="IEEE">IEEE（工程技术）</option>
+                </select>
+            </div>
+            <div class="modal-actions">
+                <button class="btn btn-primary" id="initBtn" onclick="doInit()">开始使用</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Header -->
+    <div class="header">
+        <h1><span>📚</span> Zotero 文献自动插入</h1>
+        <div class="header-right">
+            <span class="status-badge" id="statusBadge">已连接</span>
+            <button class="btn btn-outline btn-sm" onclick="showSetup()">重新配置</button>
+        </div>
+    </div>
+
+    <!-- Main Content -->
+    <div class="main">
+        <!-- Left Panel: References -->
+        <div class="panel panel-left">
+            <div class="panel-header">
+                <h2>文献库</h2>
+                <span id="refCount" style="color:var(--text-dim);font-size:0.8rem">0 篇</span>
+            </div>
+            <div class="search-box">
+                <input type="text" id="refSearch" placeholder="搜索文献标题、作者..." oninput="filterRefs()">
+            </div>
+            <div class="panel-body" id="refList">
+                <div style="text-align:center;color:var(--text-dim);padding:40px">请先初始化</div>
+            </div>
+        </div>
+
+        <!-- Right Panel: Document & Analysis -->
+        <div class="panel panel-right">
+            <div class="panel-header">
+                <h2>论文预览</h2>
+                <button class="btn btn-success btn-sm" onclick="doExport()">导出文档</button>
+            </div>
+            <div class="panel-body" id="docPreview">
+                <div style="text-align:center;color:var(--text-dim);padding:40px">请先初始化</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Export Bar -->
+    <div class="export-bar">
+        <div class="info">
+            已引用 <strong id="citedCount">0</strong> 篇文献 ·
+            输出文件: <strong id="outputFile">-</strong>
+        </div>
+        <button class="btn btn-success" onclick="doExport()">导出最终文档</button>
+    </div>
+
+    <!-- Toast -->
+    <div class="toast" id="toast">
+        <span class="toast-icon" id="toastIcon">✓</span>
+        <span class="toast-msg" id="toastMsg"></span>
+    </div>
+
+    <script>
+        let allRefs = [];
+        let allParas = [];
+        let currentAnalysis = null;
+
+        // ── Provider Hints ─────────────────────────────────────────────────
+        const providerHints = {
+            deepseek: '从 platform.deepseek.com 获取',
+            qwen: '从 dashscope.console.aliyun.com 获取',
+            glm: '从 open.bigmodel.cn 获取',
+            mimo: '从小米开放平台获取',
+            openai: '从 platform.openai.com 获取（需海外访问）',
+            anthropic: '从 console.anthropic.com 获取',
+            ollama: '本地运行无需 Key，留空即可',
+        };
+
+        function updateProviderHint() {
+            const provider = document.getElementById('provider').value;
+            document.getElementById('apiHint').textContent = providerHints[provider] || '';
+            document.getElementById('apiKey').placeholder = provider === 'ollama' ? '无需填写' : '输入你的 API Key';
+        }
+
+        // ── Init ────────────────────────────────────────────────────────
+        async function doInit() {
+            const docx = document.getElementById('docxPath').value.trim();
+            const provider = document.getElementById('provider').value;
+            const key = document.getElementById('apiKey').value.trim();
+            const style = document.getElementById('citeStyle').value;
+            if (!docx) { showToast('请填写文档路径', 'error'); return; }
+            if (provider !== 'ollama' && !key) { showToast('请填写 API Key', 'error'); return; }
+
+            const btn = document.getElementById('initBtn');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner"></span> 初始化中...';
+
+            try {
+                const resp = await fetch('/api/init', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({docx_path: docx, provider: provider, api_key: key, style: style})
+                });
+                const data = await resp.json();
+                if (data.error) throw new Error(data.error);
+
+                showToast(`初始化成功: ${data.references_count} 篇文献, 使用 ${data.provider}`);
+                document.getElementById('setupModal').classList.add('hidden');
+                document.getElementById('statusBadge').classList.add('active');
+                document.getElementById('statusBadge').textContent = data.provider;
+                document.getElementById('outputFile').textContent = docx.replace('.docx', '_cited.docx');
+                await loadReferences();
+                await loadParagraphs();
+            } catch(e) {
+                showToast(e.message, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '开始使用';
+            }
+        }
+
+        // ── Load Data ───────────────────────────────────────────────────
+        async function loadReferences() {
+            const resp = await fetch('/api/references');
+            allRefs = await resp.json();
+            document.getElementById('refCount').textContent = `${allRefs.length} 篇`;
+            renderRefs(allRefs);
+        }
+
+        async function loadParagraphs() {
+            const resp = await fetch('/api/paragraphs');
+            allParas = await resp.json();
+            renderParas(allParas);
+            updateCitedCount();
+        }
+
+        // ── Render References ───────────────────────────────────────────
+        function renderRefs(refs) {
+            const container = document.getElementById('refList');
+            if (!refs.length) {
+                container.innerHTML = '<div style="text-align:center;color:var(--text-dim);padding:40px">未找到文献</div>';
+                return;
+            }
+            container.innerHTML = refs.map(r => {
+                const authors = r.creators.length ? r.creators.slice(0,3).join(', ') : '未知作者';
+                const year = r.date ? r.date.match(/\d{4}/)?.[0] || '' : '';
+                const isCited = isRefCited(r.id);
+                return `
+                <div class="ref-card ${isCited ? 'cited' : ''}" id="ref-${r.id}">
+                    <div class="ref-card-header">
+                        <div>
+                            <div class="ref-card-title">${esc(r.title)}</div>
+                            <div class="ref-card-authors">${esc(authors)} ${year ? `(${year})` : ''}</div>
+                        </div>
+                        ${isCited ? '<span class="cite-badge">已引用</span>' : ''}
+                    </div>
+                    <div class="ref-card-meta">
+                        ${r.tags.slice(0,3).map(t => `<span class="ref-tag">${esc(t)}</span>`).join('')}
+                        ${r.DOI ? `<span class="ref-tag">DOI</span>` : ''}
+                    </div>
+                    <div class="ref-card-actions">
+                        <button class="btn btn-primary btn-sm" onclick="analyzeRef(${r.id})">
+                            🔍 分析最佳位置
+                        </button>
+                    </div>
+                </div>`;
+            }).join('');
+        }
+
+        function filterRefs() {
+            const q = document.getElementById('refSearch').value.toLowerCase();
+            if (!q) { renderRefs(allRefs); return; }
+            const filtered = allRefs.filter(r =>
+                r.title.toLowerCase().includes(q) ||
+                r.creators.some(c => c.toLowerCase().includes(q)) ||
+                r.tags.some(t => t.toLowerCase().includes(q))
+            );
+            renderRefs(filtered);
+        }
+
+        function isRefCited(refId) {
+            return allParas.some(p => p.cited_refs && p.cited_refs.includes(refId));
+        }
+
+        // ── Render Paragraphs ───────────────────────────────────────────
+        function renderParas(paras) {
+            const container = document.getElementById('docPreview');
+            if (!paras.length) {
+                container.innerHTML = '<div style="text-align:center;color:var(--text-dim);padding:40px">文档为空</div>';
+                return;
+            }
+            container.innerHTML = paras.map(p => {
+                const cls = p.is_heading ? 'heading' : (p.has_citation ? 'has-citation' : '');
+                const citeTags = (p.cited_refs || []).map(rid => {
+                    const ref = allRefs.find(r => r.id === rid);
+                    const label = ref ? ref.title.slice(0,20) : `#${rid}`;
+                    return `<span class="para-cite-tag" onclick="removeCitation(${p.index}, ${rid})" title="点击移除">[${rid}] ${esc(label)}×</span>`;
+                }).join('');
+                return `
+                <div class="para-item ${cls}" id="para-${p.index}">
+                    <span class="para-index">#${p.index}</span>
+                    <span class="para-text">${esc(p.text.slice(0, 200))}${p.text.length > 200 ? '...' : ''}</span>
+                    ${citeTags ? `<div class="para-citations">${citeTags}</div>` : ''}
+                </div>`;
+            }).join('');
+        }
+
+        // ── Analyze Reference ───────────────────────────────────────────
+        async function analyzeRef(refId) {
+            const card = document.getElementById(`ref-${refId}`);
+            const btn = card.querySelector('button');
+            btn.disabled = true;
+            btn.innerHTML = '<span class="spinner"></span> 分析中...';
+
+            try {
+                const resp = await fetch('/api/analyze', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({reference_id: refId})
+                });
+                const data = await resp.json();
+                if (data.error) throw new Error(data.error);
+
+                showAnalysis(data.reference, data.matches);
+            } catch(e) {
+                showToast(e.message, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '🔍 分析最佳位置';
+            }
+        }
+
+        function showAnalysis(ref, matches) {
+            const panel = document.getElementById('analysisPanel') || createAnalysisPanel();
+            panel.classList.add('active');
+
+            if (!matches.length) {
+                panel.innerHTML = `
+                    <h3>分析结果: <span class="ref-name">${esc(ref.title)}</span></h3>
+                    <div style="color:var(--text-dim);padding:10px">未找到合适的引用位置</div>
+                    <div style="text-align:right;margin-top:10px">
+                        <button class="btn btn-outline btn-sm" onclick="this.parentElement.parentElement.classList.remove('active')">关闭</button>
+                    </div>`;
+                return;
+            }
+
+            panel.innerHTML = `
+                <h3>为 <span class="ref-name">${esc(ref.title)}</span> 选择插入位置</h3>
+                ${matches.map((m, i) => `
+                    <div class="match-item ${i === 0 ? 'best' : ''}">
+                        <span class="match-relevance ${m.relevance}">${m.relevance === 'high' ? '高度相关' : m.relevance === 'medium' ? '中度相关' : '低度相关'}</span>
+                        <div class="match-content">
+                            <div class="match-text">${esc(m.paragraph_text || '')}</div>
+                            <div class="match-reason">${esc(m.reason || '')}</div>
+                        </div>
+                        <div class="match-actions">
+                            <button class="btn btn-primary btn-sm" onclick="insertCitation(${ref.id}, ${m.paragraph_index})">
+                                插入此处
+                            </button>
+                        </div>
+                    </div>
+                `).join('')}
+                <div style="text-align:right;margin-top:10px">
+                    <button class="btn btn-outline btn-sm" onclick="this.parentElement.classList.remove('active')">关闭</button>
+                </div>`;
+
+            // 滚动到分析面板
+            panel.scrollIntoView({behavior: 'smooth', block: 'start'});
+            // 高亮对应段落
+            matches.forEach(m => {
+                const el = document.getElementById(`para-${m.paragraph_index}`);
+                if (el) el.classList.add('highlight');
+            });
+        }
+
+        function createAnalysisPanel() {
+            const panel = document.createElement('div');
+            panel.id = 'analysisPanel';
+            panel.className = 'analysis-panel';
+            const docPreview = document.getElementById('docPreview');
+            docPreview.insertBefore(panel, docPreview.firstChild);
+            return panel;
+        }
+
+        // ── Insert Citation ─────────────────────────────────────────────
+        async function insertCitation(refId, paraIndex) {
+            try {
+                const resp = await fetch('/api/insert', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({reference_id: refId, paragraph_index: paraIndex})
+                });
+                const data = await resp.json();
+                if (data.error) throw new Error(data.error);
+
+                showToast(`已将 [${refId}] 插入到段落 ${paraIndex}`);
+                // 关闭分析面板
+                const panel = document.getElementById('analysisPanel');
+                if (panel) panel.classList.remove('active');
+                // 刷新数据
+                await loadParagraphs();
+                await loadReferences();
+            } catch(e) {
+                showToast(e.message, 'error');
+            }
+        }
+
+        // ── Remove Citation ─────────────────────────────────────────────
+        async function removeCitation(paraIndex, refId) {
+            if (!confirm(`确定移除段落 ${paraIndex} 中的引用 [${refId}]？`)) return;
+            try {
+                const resp = await fetch('/api/remove', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({reference_id: refId, paragraph_index: paraIndex})
+                });
+                const data = await resp.json();
+                if (data.error) throw new Error(data.error);
+
+                showToast(`已移除引用 [${refId}]`);
+                await loadParagraphs();
+                await loadReferences();
+            } catch(e) {
+                showToast(e.message, 'error');
+            }
+        }
+
+        // ── Export ──────────────────────────────────────────────────────
+        async function doExport() {
+            try {
+                const resp = await fetch('/api/export', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+                const data = await resp.json();
+                if (data.error) throw new Error(data.error);
+                showToast(`文档已导出: ${data.path}`);
+            } catch(e) {
+                showToast(e.message, 'error');
+            }
+        }
+
+        // ── Helpers ─────────────────────────────────────────────────────
+        function updateCitedCount() {
+            const ids = new Set();
+            allParas.forEach(p => (p.cited_refs || []).forEach(id => ids.add(id)));
+            document.getElementById('citedCount').textContent = ids.size;
+        }
+
+        function showSetup() {
+            document.getElementById('setupModal').classList.remove('hidden');
+        }
+
+        function showToast(msg, type='success') {
+            const toast = document.getElementById('toast');
+            const icon = document.getElementById('toastIcon');
+            const msgEl = document.getElementById('toastMsg');
+            toast.className = `toast ${type} show`;
+            icon.textContent = type === 'success' ? '✓' : '✗';
+            msgEl.textContent = msg;
+            setTimeout(() => toast.classList.remove('show'), 3000);
+        }
+
+        function esc(s) {
+            const d = document.createElement('div');
+            d.textContent = s || '';
+            return d.innerHTML;
+        }
+    </script>
+</body>
+</html>
